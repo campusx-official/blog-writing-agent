@@ -3,6 +3,7 @@ from __future__ import annotations
 import operator
 import os
 import re
+import textwrap
 from datetime import date, timedelta
 from pathlib import Path
 from typing import TypedDict, List, Optional, Literal, Annotated
@@ -86,7 +87,13 @@ class GlobalImagePlan(BaseModel):
     images: List[ImageSpec] = Field(default_factory=list)
 
 class State(TypedDict):
-    topic: str
+    # Inputs
+    input_topic: str
+    target_language: str
+    
+    # Internal usage
+    english_topic: str
+    topic: str  # Kept for backward compatibility, will be equal to english_topic
 
     # routing / research
     mode: str
@@ -94,6 +101,9 @@ class State(TypedDict):
     queries: List[str]
     evidence: List[EvidenceItem]
     plan: Optional[Plan]
+
+    # user override
+    forced_recency: Optional[str]
 
     # recency
     as_of: str
@@ -107,6 +117,9 @@ class State(TypedDict):
     md_with_placeholders: str
     image_specs: List[dict]
 
+    # Outputs
+    final_english_blog: str
+    final_translated_blog: str
     final: str
 
 
@@ -114,6 +127,47 @@ class State(TypedDict):
 # 2) LLM
 # -----------------------------
 llm = ChatOpenAI(model="gpt-4.1-mini")
+translation_llm = ChatOpenAI(model=os.getenv("TRANSLATION_MODEL", "gpt-4.1"))
+
+# -----------------------------
+# 3) Router
+# -----------------------------
+# -----------------------------
+# 2.5) Translation (Input)
+# -----------------------------
+def topic_translation_node(state: State) -> dict:
+    """
+    Translates input_topic to English if target_language != English
+    or if the topic itself is detected as non-English.
+    """
+    input_topic = state.get("input_topic") or state.get("topic") or ""
+    target_lang = state.get("target_language", "English")
+
+    # Simple heuristic: if target is English, assume input is English 
+    # (or user wants it treated as such). 
+    # But for a robust "multilingual input -> english research" flow, 
+    # we should always normalize to English for the researcher.
+    
+    # We'll ask the LLM to Normalize.
+    
+    system_prompt = (
+        "You are a helpful assistant. "
+        "Translate the user's blog topic into clear, concise English for research purposes. "
+        "Output ONLY the English topic. "
+        "If it is already English, output it exactly as is."
+    )
+    
+    english_topic = llm.invoke(
+        [
+            SystemMessage(content=system_prompt),
+            HumanMessage(content=f"Topic: {input_topic}"),
+        ]
+    ).content.strip()
+    
+    return {
+        "english_topic": english_topic,
+        "topic": english_topic, # sync legacy field
+    }
 
 # -----------------------------
 # 3) Router
@@ -134,10 +188,13 @@ If needs_research=true:
 
 def router_node(state: State) -> dict:
     decider = llm.with_structured_output(RouterDecision)
+    # Use english_topic for decision
+    topic_for_router = state.get("english_topic") or state.get("topic")
+    
     decision = decider.invoke(
         [
             SystemMessage(content=ROUTER_SYSTEM),
-            HumanMessage(content=f"Topic: {state['topic']}\nAs-of date: {state['as_of']}"),
+            HumanMessage(content=f"Topic: {topic_for_router}\nAs-of date: {state['as_of']}"),
         ]
     )
 
@@ -147,6 +204,24 @@ def router_node(state: State) -> dict:
         recency_days = 45
     else:
         recency_days = 3650
+        
+    # User override logic
+    forced_str = state.get("forced_recency")
+    if forced_str:
+        if "Last 7 Days" in forced_str:
+            recency_days = 7
+            # If user explicitly wants recent news, force open_book to ensure search happens
+            decision.needs_research = True
+        elif "Last 30 Days" in forced_str:
+            recency_days = 30
+            decision.needs_research = True
+        elif "Last Year" in forced_str:
+            recency_days = 365
+            decision.needs_research = True
+        elif "All Time" in forced_str:
+            recency_days = 365 * 10 
+            decision.needs_research = True
+        # "Auto" falls through to original logic
 
     return {
         "needs_research": decision.needs_research,
@@ -375,7 +450,7 @@ def worker_node(payload: dict) -> dict:
 
 # ============================================================
 # 8) ReducerWithImages (subgraph)
-#    merge_content -> decide_images -> generate_and_place_images
+#    merge_content -> translate_content -> decide_images -> generate_and_place_images
 # ============================================================
 def merge_content(state: State) -> dict:
     plan = state["plan"]
@@ -384,7 +459,62 @@ def merge_content(state: State) -> dict:
     ordered_sections = [md for _, md in sorted(state["sections"], key=lambda x: x[0])]
     body = "\n\n".join(ordered_sections).strip()
     merged_md = f"# {plan.blog_title}\n\n{body}\n"
-    return {"merged_md": merged_md}
+    return {
+        "merged_md": merged_md,
+        "final_english_blog": merged_md
+    }
+
+def translate_content(state: State) -> dict:
+    source_md = state["merged_md"]
+    target_lang = state.get("target_language", "English")
+    
+    if target_lang.lower() == "english":
+        return {
+            "final_translated_blog": source_md,
+            # We keep merged_md as the active one for image placement
+            "merged_md": source_md
+        }
+    
+    # Otherwise translate
+    # We do a naive one-shot translation of the whole blog.
+    # For very long blogs, this might hit context limits or degrade, 
+    # but for typical 1-2k word blogs it's fine with 4o-mini / 4o.
+    
+    system_prompt = (
+        f"You are a professional translator. Translate the following technical blog post into {target_lang}. "
+        "Preserve all Markdown formatting exactly (headers, code blocks, bold/italic, links, lists). "
+        "Do not translate code snippets, but do translate comments if appropriate. "
+        "Maintain the technical tone and factual meaning."
+    )
+
+    translated_md = translation_llm.invoke(
+        [
+            SystemMessage(content=system_prompt),
+            HumanMessage(content=source_md),
+        ]
+    ).content.strip()
+
+    target_norm = target_lang.strip().lower()
+    if "assamese" in target_norm or "অসম" in target_lang:
+        assamese_qc_prompt = (
+            "You are an expert Assamese (Asomiya) editor. "
+            "Rewrite the markdown in standard Assamese with correct grammar, spelling, syntax, and natural fluency. "
+            "Keep all original meaning, facts, headings, links, and markdown structure unchanged. "
+            "Do not translate code blocks. "
+            "Use Assamese script consistently. "
+            "Output only final corrected markdown."
+        )
+        translated_md = translation_llm.invoke(
+            [
+                SystemMessage(content=assamese_qc_prompt),
+                HumanMessage(content=translated_md),
+            ]
+        ).content.strip()
+    
+    return {
+        "final_translated_blog": translated_md,
+        "merged_md": translated_md  # Update merged_md so image logic sees translated text
+    }
 
 
 DECIDE_IMAGES_SYSTEM = """You are an expert technical editor.
@@ -396,6 +526,13 @@ Rules:
 - Insert placeholders exactly: [[IMAGE_1]], [[IMAGE_2]], [[IMAGE_3]].
 - If no images needed: md_with_placeholders must equal input and images=[].
 - Avoid decorative images; prefer technical diagrams with short labels.
+
+Multilingual Instructions:
+- The blog content provided is in the TARGET LANGUAGE.
+- Generate `caption` in the TARGET LANGUAGE.
+- Generate `prompt` in ENGLISH (for the image generator).
+- `alt` text should be in the TARGET LANGUAGE.
+
 Return strictly GlobalImagePlan.
 """
 
@@ -404,6 +541,10 @@ def decide_images(state: State) -> dict:
     merged_md = state["merged_md"]
     plan = state["plan"]
     assert plan is not None
+    
+    # We need to know the language for the prompt instructions, 
+    # though the system prompt handles it if we pass the text.
+    target_lang = state.get("target_language", "English")
 
     image_plan = planner.invoke(
         [
@@ -411,7 +552,8 @@ def decide_images(state: State) -> dict:
             HumanMessage(
                 content=(
                     f"Blog kind: {plan.blog_kind}\n"
-                    f"Topic: {state['topic']}\n\n"
+                    f"Topic: {state['topic']}\n"
+                    f"Target Language: {target_lang}\n\n"
                     "Insert placeholders + propose image prompts.\n\n"
                     f"{merged_md}"
                 )
@@ -480,6 +622,93 @@ def _safe_slug(title: str) -> str:
     return s or "blog"
 
 
+def _safe_image_filename(filename: str) -> str:
+    """Force model-provided filenames to a safe basename under images/."""
+    name = Path((filename or "").strip()).name
+    stem = _safe_slug(Path(name).stem)
+    suffix = Path(name).suffix.lower()
+    if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
+        suffix = ".png"
+    return f"{stem or 'image'}{suffix}"
+
+
+def _wrap_text_for_width(text: str, max_chars: int = 42) -> List[str]:
+    cleaned = " ".join((text or "").split())
+    if not cleaned:
+        return []
+    wrapped = textwrap.wrap(cleaned, width=max_chars)
+    return wrapped or [cleaned]
+
+
+def _load_caption_font(image_width: int):
+    from PIL import ImageFont
+
+    font_size = max(14, min(42, image_width // 28))
+    candidates = []
+    env_path = os.getenv("CAPTION_FONT_PATH")
+    if env_path:
+        candidates.append(env_path)
+    candidates.extend(
+        [
+            "/System/Library/Fonts/Supplemental/NotoSansDevanagari-Regular.ttf",
+            "/System/Library/Fonts/Supplemental/NotoSansBengali-Regular.ttf",
+            "/System/Library/Fonts/Supplemental/NotoSansCJK-Regular.ttc",
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+            "/Library/Fonts/Arial Unicode.ttf",
+        ]
+    )
+    for font_path in candidates:
+        try:
+            return ImageFont.truetype(font_path, size=font_size)
+        except Exception:
+            continue
+    return ImageFont.load_default()
+
+
+def _embed_caption_overlay(image_path: Path, caption: str) -> None:
+    """
+    Draw translated caption directly into the image file.
+    Uses Pillow default font as a portable baseline.
+    """
+    if not caption.strip():
+        return
+
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError as exc:
+        raise RuntimeError("Pillow is required for caption overlay.") from exc
+
+    with Image.open(image_path).convert("RGBA") as im:
+        draw = ImageDraw.Draw(im)
+        font = _load_caption_font(im.width)
+        lines = _wrap_text_for_width(caption, max_chars=42)
+        if not lines:
+            return
+
+        line_boxes = [draw.textbbox((0, 0), ln, font=font) for ln in lines]
+        line_heights = [(box[3] - box[1]) for box in line_boxes]
+        line_widths = [(box[2] - box[0]) for box in line_boxes]
+        text_block_h = sum(line_heights) + (4 * (len(lines) - 1))
+        overlay_pad = 10
+        box_h = text_block_h + 2 * overlay_pad
+        y0 = max(0, im.height - box_h)
+
+        overlay = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        odraw = ImageDraw.Draw(overlay)
+        odraw.rectangle([(0, y0), (im.width, im.height)], fill=(0, 0, 0, 170))
+
+        y = y0 + overlay_pad
+        for idx, line in enumerate(lines):
+            w = line_widths[idx]
+            x = max(overlay_pad, (im.width - w) // 2)
+            odraw.text((x, y), line, fill=(255, 255, 255, 255), font=font)
+            y += line_heights[idx] + 4
+
+        composed = Image.alpha_composite(im, overlay)
+        out = composed.convert("RGB") if image_path.suffix.lower() in {".jpg", ".jpeg"} else composed
+        out.save(image_path)
+
+
 def generate_and_place_images(state: State) -> dict:
     plan = state["plan"]
     assert plan is not None
@@ -498,8 +727,9 @@ def generate_and_place_images(state: State) -> dict:
 
     for spec in image_specs:
         placeholder = spec["placeholder"]
-        filename = spec["filename"]
+        filename = _safe_image_filename(spec.get("filename", "image.png"))
         out_path = images_dir / filename
+        caption = str(spec.get("caption", "") or "")
 
         # generate only if needed
         if not out_path.exists():
@@ -517,6 +747,12 @@ def generate_and_place_images(state: State) -> dict:
                 md = md.replace(placeholder, prompt_block)
                 continue
 
+        try:
+            _embed_caption_overlay(out_path, caption)
+        except Exception:
+            # Keep flow resilient: image still usable even if overlay fails.
+            pass
+
         img_md = f"![{spec['alt']}](images/{filename})\n*{spec['caption']}*"
         md = md.replace(placeholder, img_md)
 
@@ -527,10 +763,13 @@ def generate_and_place_images(state: State) -> dict:
 # build reducer subgraph
 reducer_graph = StateGraph(State)
 reducer_graph.add_node("merge_content", merge_content)
+reducer_graph.add_node("translate_content", translate_content)
 reducer_graph.add_node("decide_images", decide_images)
 reducer_graph.add_node("generate_and_place_images", generate_and_place_images)
+
 reducer_graph.add_edge(START, "merge_content")
-reducer_graph.add_edge("merge_content", "decide_images")
+reducer_graph.add_edge("merge_content", "translate_content")
+reducer_graph.add_edge("translate_content", "decide_images")
 reducer_graph.add_edge("decide_images", "generate_and_place_images")
 reducer_graph.add_edge("generate_and_place_images", END)
 reducer_subgraph = reducer_graph.compile()
@@ -539,13 +778,15 @@ reducer_subgraph = reducer_graph.compile()
 # 9) Build main graph
 # -----------------------------
 g = StateGraph(State)
+g.add_node("topic_translation", topic_translation_node)
 g.add_node("router", router_node)
 g.add_node("research", research_node)
 g.add_node("orchestrator", orchestrator_node)
 g.add_node("worker", worker_node)
 g.add_node("reducer", reducer_subgraph)
 
-g.add_edge(START, "router")
+g.add_edge(START, "topic_translation")
+g.add_edge("topic_translation", "router")
 g.add_conditional_edges("router", route_next, {"research": "research", "orchestrator": "orchestrator"})
 g.add_edge("research", "orchestrator")
 
@@ -555,4 +796,3 @@ g.add_edge("reducer", END)
 
 app = g.compile()
 app
-

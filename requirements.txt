@@ -1,0 +1,11 @@
+langgraph
+langchain
+langchain-openai
+langchain-community
+pydantic
+python-dotenv
+google-genai
+streamlit
+pandas
+tavily-python
+Pillow
