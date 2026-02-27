@@ -9,3 +9,5 @@ streamlit
 pandas
 tavily-python
 Pillow
+fastapi
+uvicorn

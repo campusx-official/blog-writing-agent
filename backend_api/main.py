@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+
+from . import db
+from .schemas import BlogJobDetail, BlogJobListResponse, BlogJobRequest, BlogJobResponse, JobStatus
+from .worker import JobWorker
+
+
+app = FastAPI(
+    title="Blogger Agent API",
+    version="0.1.0",
+    description="Async product backend for multilingual blog generation.",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+worker = JobWorker()
+
+
+@app.on_event("startup")
+def startup_event() -> None:
+    db.init_db()
+    worker.start()
+
+
+@app.get("/health")
+def health() -> dict:
+    return {"ok": True}
+
+
+@app.post("/v1/jobs", response_model=BlogJobResponse, status_code=202)
+def create_job(payload: BlogJobRequest) -> BlogJobResponse:
+    job_id = db.create_job(payload)
+    worker.enqueue(job_id)
+    job = db.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=500, detail="Failed to create job.")
+
+    return BlogJobResponse(
+        id=job["id"],
+        status=JobStatus(job["status"]),
+        created_at=job["created_at"],
+        updated_at=job["updated_at"],
+    )
+
+
+@app.get("/v1/jobs/{job_id}", response_model=BlogJobDetail)
+def get_job(job_id: str) -> BlogJobDetail:
+    job = db.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return BlogJobDetail(
+        id=job["id"],
+        status=JobStatus(job["status"]),
+        created_at=job["created_at"],
+        updated_at=job["updated_at"],
+        input=job["input"],
+        output=job["output"],
+        error=job["error"],
+    )
+
+
+@app.get("/v1/jobs", response_model=BlogJobListResponse)
+def get_jobs(limit: int = Query(default=20, ge=1, le=200)) -> BlogJobListResponse:
+    rows = db.list_jobs(limit=limit)
+    items = [
+        BlogJobResponse(
+            id=row["id"],
+            status=JobStatus(row["status"]),
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+        for row in rows
+    ]
+    return BlogJobListResponse(items=items)
+
