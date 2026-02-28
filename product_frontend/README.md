@@ -33,3 +33,10 @@ Open `http://localhost:3000`.
 - Download markdown outputs
 - Browse recent jobs
 
+## Docker
+
+From project root:
+
+```bash
+docker compose up --build
+```

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -14,9 +16,17 @@ app = FastAPI(
     description="Async product backend for multilingual blog generation.",
 )
 
+
+def _cors_origins() -> list[str]:
+    raw = os.getenv("BLOGGER_AGENT_CORS_ORIGINS", "*").strip()
+    if raw == "*":
+        return ["*"]
+    origins = [item.strip() for item in raw.split(",") if item.strip()]
+    return origins or ["*"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -81,4 +91,3 @@ def get_jobs(limit: int = Query(default=20, ge=1, le=200)) -> BlogJobListRespons
         for row in rows
     ]
     return BlogJobListResponse(items=items)
-

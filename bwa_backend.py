@@ -632,6 +632,11 @@ def _safe_image_filename(filename: str) -> str:
     return f"{stem or 'image'}{suffix}"
 
 
+def _image_generation_enabled() -> bool:
+    val = os.getenv("ENABLE_IMAGE_GENERATION", "true").strip().lower()
+    return val not in {"0", "false", "no", "off"}
+
+
 def _wrap_text_for_width(text: str, max_chars: int = 42) -> List[str]:
     cleaned = " ".join((text or "").split())
     if not cleaned:
@@ -715,6 +720,7 @@ def generate_and_place_images(state: State) -> dict:
 
     md = state.get("md_with_placeholders") or state["merged_md"]
     image_specs = state.get("image_specs", []) or []
+    image_enabled = _image_generation_enabled()
 
     # If no images requested, just write merged markdown
     if not image_specs:
@@ -730,6 +736,11 @@ def generate_and_place_images(state: State) -> dict:
         filename = _safe_image_filename(spec.get("filename", "image.png"))
         out_path = images_dir / filename
         caption = str(spec.get("caption", "") or "")
+
+        if not image_enabled:
+            no_image_block = f"*Image generation disabled:* {caption or spec.get('alt', '')}"
+            md = md.replace(placeholder, no_image_block)
+            continue
 
         # generate only if needed
         if not out_path.exists():

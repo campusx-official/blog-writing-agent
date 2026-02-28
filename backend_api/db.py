@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -11,7 +12,8 @@ from .schemas import BlogJobRequest, JobStatus
 
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "product_data"
-DB_PATH = DATA_DIR / "blogger_agent.db"
+DEFAULT_DB_PATH = DATA_DIR / "blogger_agent.db"
+DB_PATH = Path(os.getenv("BLOGGER_AGENT_DB_PATH", str(DEFAULT_DB_PATH))).expanduser()
 
 
 def utc_now_iso() -> str:
@@ -23,7 +25,7 @@ def _connect() -> sqlite3.Connection:
 
 
 def init_db() -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with _connect() as conn:
         conn.execute(
             """
@@ -153,4 +155,3 @@ def set_failed(job_id: str, error_text: str) -> None:
             (JobStatus.FAILED.value, now, error_text, job_id),
         )
         conn.commit()
-

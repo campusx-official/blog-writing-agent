@@ -8,3 +8,4 @@ node_modules/
 .next/
 product_frontend/node_modules/
 product_frontend/.next/
+product_frontend/.env.local
