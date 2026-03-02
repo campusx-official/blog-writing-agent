@@ -20,10 +20,10 @@ export type JobDetail = JobSummary & {
   error?: string | null;
 };
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -55,4 +55,3 @@ export async function listJobs(limit = 20): Promise<JobSummary[]> {
   const data = await request<{ items: JobSummary[] }>(`/v1/jobs?limit=${limit}`);
   return data.items || [];
 }
-

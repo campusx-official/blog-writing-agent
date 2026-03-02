@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from . import db
 from .schemas import BlogJobDetail, BlogJobListResponse, BlogJobRequest, BlogJobResponse, JobStatus
@@ -24,6 +26,11 @@ def _cors_origins() -> list[str]:
     origins = [item.strip() for item in raw.split(",") if item.strip()]
     return origins or ["*"]
 
+
+def _images_dir() -> Path:
+    default_dir = Path(__file__).resolve().parent.parent / "images"
+    return Path(os.getenv("BLOGGER_AGENT_IMAGES_DIR", str(default_dir))).expanduser()
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins(),
@@ -31,6 +38,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+images_dir = _images_dir()
+images_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/images", StaticFiles(directory=str(images_dir)), name="images")
 
 worker = JobWorker()
 

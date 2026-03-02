@@ -458,7 +458,21 @@ def merge_content(state: State) -> dict:
         raise ValueError("merge_content called without plan.")
     ordered_sections = [md for _, md in sorted(state["sections"], key=lambda x: x[0])]
     body = "\n\n".join(ordered_sections).strip()
-    merged_md = f"# {plan.blog_title}\n\n{body}\n"
+
+    # Ensure each blog has a visual quick-scan table for readability.
+    table_rows = []
+    for t in plan.tasks:
+        title = str(t.title).replace("|", "\\|")
+        goal = str(t.goal).replace("|", "\\|")
+        table_rows.append(f"| {title} | {goal} |")
+    summary_table = (
+        "## Quick Overview\n\n"
+        "| Section | What You Will Learn |\n"
+        "| --- | --- |\n"
+        + "\n".join(table_rows)
+    )
+
+    merged_md = f"# {plan.blog_title}\n\n{summary_table}\n\n{body}\n"
     return {
         "merged_md": merged_md,
         "final_english_blog": merged_md
@@ -561,9 +575,35 @@ def decide_images(state: State) -> dict:
         ]
     )
 
+    md_with_placeholders = image_plan.md_with_placeholders
+    image_specs = [img.model_dump() for img in image_plan.images]
+
+    # Fallback: keep at least one visual slot so outputs are not pure text walls.
+    if not image_specs:
+        placeholder = "[[IMAGE_1]]"
+        if placeholder not in md_with_placeholders:
+            if "\n\n" in md_with_placeholders:
+                md_with_placeholders = md_with_placeholders.replace("\n\n", f"\n\n{placeholder}\n\n", 1)
+            else:
+                md_with_placeholders = f"{md_with_placeholders}\n\n{placeholder}\n"
+        image_specs = [
+            {
+                "placeholder": placeholder,
+                "filename": "blog_overview.png",
+                "alt": "Blog overview visual",
+                "caption": "Visual summary of the blog topic",
+                "prompt": (
+                    "Create a clean editorial infographic summarizing this topic: "
+                    f"{state.get('topic', 'technical blog')}."
+                ),
+                "size": "1536x1024",
+                "quality": "medium",
+            }
+        ]
+
     return {
-        "md_with_placeholders": image_plan.md_with_placeholders,
-        "image_specs": [img.model_dump() for img in image_plan.images],
+        "md_with_placeholders": md_with_placeholders,
+        "image_specs": image_specs,
     }
 
 

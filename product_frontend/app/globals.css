@@ -261,6 +261,84 @@ button:disabled {
   line-height: 1.44;
 }
 
+.emptyMarkdown {
+  margin: 0;
+  padding: 1rem;
+  color: #4f5752;
+}
+
+.markdownContent {
+  padding: 1rem;
+  line-height: 1.6;
+}
+
+.markdownContent > *:first-child {
+  margin-top: 0;
+}
+
+.markdownContent > *:last-child {
+  margin-bottom: 0;
+}
+
+.markdownContent h1,
+.markdownContent h2,
+.markdownContent h3 {
+  margin: 1.1rem 0 0.55rem;
+}
+
+.markdownContent p,
+.markdownContent ul,
+.markdownContent ol,
+.markdownContent blockquote {
+  margin: 0.6rem 0;
+}
+
+.markdownContent img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
+  border: 1px solid #d9ccb7;
+  margin: 0.9rem auto;
+  box-shadow: 0 6px 14px rgb(0 0 0 / 8%);
+}
+
+.markdownContent table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.9rem 0;
+  font-size: 0.95rem;
+}
+
+.markdownContent th,
+.markdownContent td {
+  border: 1px solid #d7c9b2;
+  padding: 0.5rem 0.6rem;
+  text-align: left;
+}
+
+.markdownContent th {
+  background: #f7eedf;
+}
+
+.markdownContent code {
+  background: #f3ece1;
+  padding: 0.1rem 0.3rem;
+  border-radius: 5px;
+}
+
+.markdownContent pre {
+  overflow-x: auto;
+  background: #f8f2e7;
+  border: 1px solid #e6d8c2;
+  border-radius: 10px;
+  padding: 0.8rem;
+}
+
+.markdownContent a {
+  color: #0e5f79;
+}
+
 .downloads {
   margin-top: 0.9rem;
   display: flex;
@@ -307,4 +385,3 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 }
-

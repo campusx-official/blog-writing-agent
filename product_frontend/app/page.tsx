@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
-import { createJob, getJob, listJobs, type JobDetail, type JobStatus, type JobSummary } from "../lib/api";
+import { API_BASE_URL, createJob, getJob, listJobs, type JobDetail, type JobStatus, type JobSummary } from "../lib/api";
 
 const LANGUAGES = [
   "English",
@@ -51,6 +53,41 @@ function downloadText(filename: string, text: string): void {
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+function resolveImageSrc(src: string): string {
+  if (!src) return "";
+  if (src.startsWith("http://") || src.startsWith("https://")) return src;
+  if (src.startsWith("/")) return `${API_BASE_URL}${src}`;
+  const cleaned = src.replace(/^\.?\//, "");
+  return `${API_BASE_URL}/${cleaned}`;
+}
+
+function MarkdownPane({ text, emptyMessage }: { text: string; emptyMessage: string }) {
+  if (!text) {
+    return <p className="emptyMarkdown">{emptyMessage}</p>;
+  }
+
+  return (
+    <div className="markdownContent">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          img: ({ src, alt }) => {
+            const safeSrc = typeof src === "string" ? resolveImageSrc(src) : "";
+            return <img src={safeSrc} alt={alt || "blog visual"} loading="lazy" />;
+          },
+          a: ({ href, children }) => (
+            <a href={href} target="_blank" rel="noreferrer">
+              {children}
+            </a>
+          )
+        }}
+      >
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
 }
 
 export default function Home() {
@@ -266,8 +303,10 @@ export default function Home() {
           </div>
 
           <div className="markdownView">
-            {activeTab === "translated" ? <pre>{translatedBlog || "No translated output yet."}</pre> : null}
-            {activeTab === "english" ? <pre>{englishBlog || "No English output yet."}</pre> : null}
+            {activeTab === "translated" ? (
+              <MarkdownPane text={translatedBlog} emptyMessage="No translated output yet." />
+            ) : null}
+            {activeTab === "english" ? <MarkdownPane text={englishBlog} emptyMessage="No English output yet." /> : null}
           </div>
 
           <div className="downloads">
