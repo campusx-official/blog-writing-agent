@@ -1,0 +1,30 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      BLOGGER_AGENT_DB_PATH: /data/blogger_agent.db
+      BLOGGER_AGENT_CORS_ORIGINS: http://localhost:3000
+      ENABLE_IMAGE_GENERATION: "true"
+    volumes:
+      - backend_data:/data
+      - ./images:/app/images
+
+  frontend:
+    build:
+      context: ./product_frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  backend_data:

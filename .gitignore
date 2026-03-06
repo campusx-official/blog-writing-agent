@@ -1,0 +1,11 @@
+.env
+.DS_Store
+__pycache__/
+*.pyc
+product_data/
+images/
+node_modules/
+.next/
+product_frontend/node_modules/
+product_frontend/.next/
+product_frontend/.env.local
