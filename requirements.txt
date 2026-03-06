@@ -11,3 +11,4 @@ tavily-python
 Pillow
 fastapi
 uvicorn
+anthropic

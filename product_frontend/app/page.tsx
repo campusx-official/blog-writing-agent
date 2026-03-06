@@ -4,7 +4,16 @@ import { useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import { API_BASE_URL, createJob, getJob, listJobs, type JobDetail, type JobStatus, type JobSummary } from "../lib/api";
+import {
+  API_BASE_URL,
+  createJob,
+  getJob,
+  getLangGraph,
+  listJobs,
+  type JobDetail,
+  type JobStatus,
+  type JobSummary
+} from "../lib/api";
 
 const LANGUAGES = [
   "English",
@@ -90,6 +99,15 @@ function MarkdownPane({ text, emptyMessage }: { text: string; emptyMessage: stri
   );
 }
 
+function toBase64(input: string): string {
+  if (!input) return "";
+  if (typeof window === "undefined") return "";
+  const bytes = new TextEncoder().encode(input);
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return window.btoa(binary);
+}
+
 export default function Home() {
   const [topic, setTopic] = useState("");
   const [targetLanguage, setTargetLanguage] = useState("Assamese");
@@ -101,6 +119,8 @@ export default function Home() {
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoadingJobs, setIsLoadingJobs] = useState(false);
+  const [mainMermaid, setMainMermaid] = useState("");
+  const [reducerMermaid, setReducerMermaid] = useState("");
 
   const translatedBlog = useMemo(
     () => getOutputText(activeJob?.output, "final_translated_blog") || getOutputText(activeJob?.output, "final"),
@@ -127,6 +147,26 @@ export default function Home() {
       }
     };
     void load();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadGraph = async () => {
+      try {
+        const graph = await getLangGraph();
+        if (cancelled) return;
+        setMainMermaid(graph.main_mermaid || "");
+        setReducerMermaid(graph.reducer_mermaid || "");
+      } catch {
+        if (cancelled) return;
+        setMainMermaid("");
+        setReducerMermaid("");
+      }
+    };
+    void loadGraph();
     return () => {
       cancelled = true;
     };
@@ -345,6 +385,39 @@ export default function Home() {
               ))
             )}
           </ul>
+        </article>
+      </section>
+
+      <section className="graphSection">
+        <article className="panel">
+          <h2>LangGraph View</h2>
+          <p className="graphHint">Main workflow and reducer image workflow from the running backend graph.</p>
+          <div className="graphGrid">
+            <div className="graphCard">
+              <h3>Main Graph</h3>
+              {mainMermaid ? (
+                <img
+                  src={`https://mermaid.ink/img/${toBase64(mainMermaid)}`}
+                  alt="Main LangGraph workflow"
+                  loading="lazy"
+                />
+              ) : (
+                <p>Graph preview unavailable.</p>
+              )}
+            </div>
+            <div className="graphCard">
+              <h3>Reducer Graph</h3>
+              {reducerMermaid ? (
+                <img
+                  src={`https://mermaid.ink/img/${toBase64(reducerMermaid)}`}
+                  alt="Reducer LangGraph workflow"
+                  loading="lazy"
+                />
+              ) : (
+                <p>Reducer preview unavailable.</p>
+              )}
+            </div>
+          </div>
         </article>
       </section>
     </main>

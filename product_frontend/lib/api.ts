@@ -20,6 +20,11 @@ export type JobDetail = JobSummary & {
   error?: string | null;
 };
 
+export type LangGraphResponse = {
+  main_mermaid: string;
+  reducer_mermaid: string;
+};
+
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -54,4 +59,8 @@ export async function getJob(id: string): Promise<JobDetail> {
 export async function listJobs(limit = 20): Promise<JobSummary[]> {
   const data = await request<{ items: JobSummary[] }>(`/v1/jobs?limit=${limit}`);
   return data.items || [];
+}
+
+export async function getLangGraph(): Promise<LangGraphResponse> {
+  return request<LangGraphResponse>("/v1/langgraph");
 }

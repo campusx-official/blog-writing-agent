@@ -345,6 +345,40 @@ button:disabled {
   gap: 0.6rem;
 }
 
+.graphSection {
+  margin-top: 1rem;
+}
+
+.graphHint {
+  margin: 0 0 0.7rem;
+  color: #49504b;
+}
+
+.graphGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.9rem;
+}
+
+.graphCard {
+  border: 1px solid #d7c9b2;
+  border-radius: 14px;
+  background: #fff;
+  padding: 0.8rem;
+}
+
+.graphCard h3 {
+  margin: 0 0 0.6rem;
+  font-size: 1rem;
+}
+
+.graphCard img {
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid #ddd1bd;
+  background: #f8f4eb;
+}
+
 .panelRecent ul {
   list-style: none;
   margin: 0.6rem 0 0;
@@ -382,6 +416,10 @@ button:disabled {
 
 @media (max-width: 1024px) {
   .grid {
+    grid-template-columns: 1fr;
+  }
+
+  .graphGrid {
     grid-template-columns: 1fr;
   }
 }

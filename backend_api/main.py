@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import db
 from .schemas import BlogJobDetail, BlogJobListResponse, BlogJobRequest, BlogJobResponse, JobStatus
-from .worker import JobWorker
+from .worker import JobWorker, blog_graph
 
 
 app = FastAPI(
@@ -102,3 +103,29 @@ def get_jobs(limit: int = Query(default=20, ge=1, le=200)) -> BlogJobListRespons
         for row in rows
     ]
     return BlogJobListResponse(items=items)
+
+
+def _mermaid_from_graph(compiled_graph: Any) -> str:
+    try:
+        graph_obj = compiled_graph.get_graph()
+        drawer = getattr(graph_obj, "draw_mermaid", None)
+        if callable(drawer):
+            return drawer()
+    except Exception:
+        pass
+    return "graph TD\n  A[start] --> B[graph unavailable]"
+
+
+@app.get("/v1/langgraph")
+def get_langgraph() -> dict:
+    try:
+        from bwa_backend import reducer_subgraph
+    except Exception:
+        reducer_subgraph = None
+
+    main_mermaid = _mermaid_from_graph(blog_graph)
+    reducer_mermaid = _mermaid_from_graph(reducer_subgraph) if reducer_subgraph is not None else ""
+    return {
+        "main_mermaid": main_mermaid,
+        "reducer_mermaid": reducer_mermaid,
+    }

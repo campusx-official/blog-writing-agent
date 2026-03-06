@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import operator
 import os
 import re
@@ -128,6 +129,13 @@ class State(TypedDict):
 # -----------------------------
 llm = ChatOpenAI(model="gpt-4.1-mini")
 translation_llm = ChatOpenAI(model=os.getenv("TRANSLATION_MODEL", "gpt-4.1"))
+
+ASSAMESE_TRANSLATION_PROVIDER = os.getenv(
+    "ASSAMESE_TRANSLATION_PROVIDER", "anthropic"
+).strip().lower()
+ANTHROPIC_TRANSLATION_MODEL = os.getenv(
+    "ANTHROPIC_TRANSLATION_MODEL", "claude-3-5-sonnet-20241022"
+).strip()
 
 # -----------------------------
 # 3) Router
@@ -478,6 +486,81 @@ def merge_content(state: State) -> dict:
         "final_english_blog": merged_md
     }
 
+
+def _translate_with_openai(source_md: str, target_lang: str) -> str:
+    system_prompt = (
+        f"You are a professional translator. Translate the following technical blog post into {target_lang}. "
+        "Preserve all Markdown formatting exactly (headers, code blocks, bold/italic, links, lists). "
+        "Do not translate code snippets, but do translate comments if appropriate. "
+        "Maintain the technical tone and factual meaning."
+    )
+    return translation_llm.invoke(
+        [
+            SystemMessage(content=system_prompt),
+            HumanMessage(content=source_md),
+        ]
+    ).content.strip()
+
+
+def _assamese_qc_with_openai(translated_md: str) -> str:
+    assamese_qc_prompt = (
+        "You are an expert Assamese (Asomiya) editor. "
+        "Rewrite the markdown in standard Assamese with correct grammar, spelling, syntax, and natural fluency. "
+        "Keep all original meaning, facts, headings, links, and markdown structure unchanged. "
+        "Do not translate code blocks. "
+        "Use Assamese script consistently. "
+        "Output only final corrected markdown."
+    )
+    return translation_llm.invoke(
+        [
+            SystemMessage(content=assamese_qc_prompt),
+            HumanMessage(content=translated_md),
+        ]
+    ).content.strip()
+
+
+def _translate_assamese_with_anthropic(source_md: str) -> str:
+    api_key = (os.getenv("ANTHROPIC_API_KEY") or "").strip()
+    if not api_key:
+        raise RuntimeError("ANTHROPIC_API_KEY is not set.")
+
+    try:
+        from anthropic import Anthropic  # type: ignore
+    except Exception as exc:
+        raise RuntimeError("anthropic package is not installed.") from exc
+
+    client = Anthropic(api_key=api_key)
+    message = client.messages.create(
+        model=ANTHROPIC_TRANSLATION_MODEL,
+        max_tokens=8192,
+        temperature=0,
+        system=(
+            "You are a professional Assamese (Asomiya) translator and editor.\n"
+            "Translate the full markdown technical blog from English to standard Assamese.\n"
+            "Rules:\n"
+            "1) Preserve Markdown structure exactly (headings, tables, links, lists, emphasis).\n"
+            "2) Keep code blocks unchanged; translate only explanatory natural language.\n"
+            "3) Use correct Assamese spelling, grammar, and natural phrasing.\n"
+            "4) Keep factual meaning unchanged; do not add or remove claims.\n"
+            "5) Output only the final Assamese markdown."
+        ),
+        messages=[
+            {"role": "user", "content": source_md},
+        ],
+    )
+
+    text_parts: List[str] = []
+    for part in message.content:
+        if getattr(part, "type", "") == "text":
+            text = getattr(part, "text", "")
+            if text:
+                text_parts.append(text)
+
+    translated_md = "\n".join(text_parts).strip()
+    if not translated_md:
+        raise RuntimeError("Anthropic returned empty translation output.")
+    return translated_md
+
 def translate_content(state: State) -> dict:
     source_md = state["merged_md"]
     target_lang = state.get("target_language", "English")
@@ -488,42 +571,27 @@ def translate_content(state: State) -> dict:
             # We keep merged_md as the active one for image placement
             "merged_md": source_md
         }
-    
-    # Otherwise translate
-    # We do a naive one-shot translation of the whole blog.
-    # For very long blogs, this might hit context limits or degrade, 
-    # but for typical 1-2k word blogs it's fine with 4o-mini / 4o.
-    
-    system_prompt = (
-        f"You are a professional translator. Translate the following technical blog post into {target_lang}. "
-        "Preserve all Markdown formatting exactly (headers, code blocks, bold/italic, links, lists). "
-        "Do not translate code snippets, but do translate comments if appropriate. "
-        "Maintain the technical tone and factual meaning."
-    )
-
-    translated_md = translation_llm.invoke(
-        [
-            SystemMessage(content=system_prompt),
-            HumanMessage(content=source_md),
-        ]
-    ).content.strip()
 
     target_norm = target_lang.strip().lower()
-    if "assamese" in target_norm or "অসম" in target_lang:
-        assamese_qc_prompt = (
-            "You are an expert Assamese (Asomiya) editor. "
-            "Rewrite the markdown in standard Assamese with correct grammar, spelling, syntax, and natural fluency. "
-            "Keep all original meaning, facts, headings, links, and markdown structure unchanged. "
-            "Do not translate code blocks. "
-            "Use Assamese script consistently. "
-            "Output only final corrected markdown."
-        )
-        translated_md = translation_llm.invoke(
-            [
-                SystemMessage(content=assamese_qc_prompt),
-                HumanMessage(content=translated_md),
-            ]
-        ).content.strip()
+    is_assamese = "assamese" in target_norm or "অসম" in target_lang
+    use_anthropic_for_assamese = (
+        is_assamese and ASSAMESE_TRANSLATION_PROVIDER == "anthropic"
+    )
+
+    if use_anthropic_for_assamese:
+        try:
+            translated_md = _translate_assamese_with_anthropic(source_md)
+        except Exception as exc:
+            print(
+                "[translate_content] Anthropic Assamese translation failed; "
+                f"falling back to OpenAI. Error: {exc}"
+            )
+            translated_md = _translate_with_openai(source_md, target_lang)
+            translated_md = _assamese_qc_with_openai(translated_md)
+    else:
+        translated_md = _translate_with_openai(source_md, target_lang)
+        if is_assamese:
+            translated_md = _assamese_qc_with_openai(translated_md)
     
     return {
         "final_translated_blog": translated_md,
@@ -754,6 +822,38 @@ def _embed_caption_overlay(image_path: Path, caption: str) -> None:
         out.save(image_path)
 
 
+def _write_placeholder_svg(image_path: Path, title: str, subtitle: str) -> None:
+    width = 1400
+    height = 900
+    title_lines = _wrap_text_for_width(title or "Visual Placeholder", max_chars=40)[:3]
+    subtitle_lines = _wrap_text_for_width(subtitle or "", max_chars=58)[:5]
+
+    def _svg_text(lines: List[str], x: int, y: int, size: int, step: int) -> str:
+        out = []
+        for i, line in enumerate(lines):
+            safe = html.escape(line)
+            yy = y + i * step
+            out.append(
+                f"<text x='{x}' y='{yy}' fill='#ffffff' font-family='Arial, Helvetica, sans-serif' "
+                f"font-size='{size}' font-weight='700'>{safe}</text>"
+            )
+        return "".join(out)
+
+    svg = (
+        f"<svg xmlns='http://www.w3.org/2000/svg' width='{width}' height='{height}' viewBox='0 0 {width} {height}'>"
+        "<defs><linearGradient id='bg' x1='0' y1='0' x2='1' y2='1'>"
+        "<stop offset='0%' stop-color='#0f4c5c'/><stop offset='100%' stop-color='#1d7874'/>"
+        "</linearGradient></defs>"
+        "<rect width='100%' height='100%' fill='url(#bg)'/>"
+        "<rect x='70' y='90' width='1260' height='720' rx='24' fill='rgba(255,255,255,0.08)' stroke='rgba(255,255,255,0.45)'/>"
+        "<text x='110' y='170' fill='#a7f3d0' font-family='Arial, Helvetica, sans-serif' font-size='30' font-weight='700'>BLOG VISUAL</text>"
+        f"{_svg_text(title_lines, 110, 260, 54, 70)}"
+        f"{_svg_text(subtitle_lines, 110, 520, 30, 46)}"
+        "</svg>"
+    )
+    image_path.write_text(svg, encoding="utf-8")
+
+
 def generate_and_place_images(state: State) -> dict:
     plan = state["plan"]
     assert plan is not None
@@ -778,8 +878,15 @@ def generate_and_place_images(state: State) -> dict:
         caption = str(spec.get("caption", "") or "")
 
         if not image_enabled:
-            no_image_block = f"*Image generation disabled:* {caption or spec.get('alt', '')}"
-            md = md.replace(placeholder, no_image_block)
+            fallback_name = f"{Path(filename).stem}_disabled.svg"
+            fallback_path = images_dir / fallback_name
+            _write_placeholder_svg(
+                fallback_path,
+                caption or spec.get("alt", "Visual placeholder"),
+                "Image generation is disabled in runtime configuration.",
+            )
+            img_md = f"![{spec['alt']}](images/{fallback_name})\n*{spec['caption']}*"
+            md = md.replace(placeholder, img_md)
             continue
 
         # generate only if needed
@@ -788,14 +895,18 @@ def generate_and_place_images(state: State) -> dict:
                 img_bytes = _gemini_generate_image_bytes(spec["prompt"])
                 out_path.write_bytes(img_bytes)
             except Exception as e:
-                # graceful fallback: keep doc usable
-                prompt_block = (
-                    f"> **[IMAGE GENERATION FAILED]** {spec.get('caption','')}\n>\n"
-                    f"> **Alt:** {spec.get('alt','')}\n>\n"
-                    f"> **Prompt:** {spec.get('prompt','')}\n>\n"
-                    f"> **Error:** {e}\n"
+                fallback_name = f"{Path(filename).stem}_fallback.svg"
+                fallback_path = images_dir / fallback_name
+                _write_placeholder_svg(
+                    fallback_path,
+                    caption or spec.get("alt", "Visual placeholder"),
+                    "Image service unavailable. Placeholder inserted automatically.",
                 )
-                md = md.replace(placeholder, prompt_block)
+                img_md = (
+                    f"![{spec['alt']}](images/{fallback_name})\n*{spec['caption']}*\n\n"
+                    f"> Image generation fallback used: {str(e)[:220]}"
+                )
+                md = md.replace(placeholder, img_md)
                 continue
 
         try:
